@@ -600,9 +600,11 @@ To add a new serial device, you must add an object to
   /**
    * List ports available over all configured devices.
    * `shouldCallAgain` mean that more devices may appear later on (eg. Bluetooth LE)
+   * `options.flatten` means that if any item were to go to a submenu (eg Emulator => multiple emulators) we include all items here
    * @param {(ports, shouldCallAgain) => void} callback
+   * @param {flatten} options
    */
-  var getPorts = function (callback) {
+  var getPorts = function (callback, options) {
     var newPortToDevice = {};
 
     var devices = Espruino.Core.Serial.devices;
@@ -627,7 +629,7 @@ To add a new serial device, you must add an object to
     // Asynchronously call 'getPorts' on all devices and map results back as a series of promises
     Promise.all(
       devices.map((device) =>
-        new Promise((resolve) => device.getPorts(resolve)).then(
+        new Promise((resolve) => device.getPorts(resolve, options)).then(
           (devicePorts, instantPorts) => ({
             device: device,
             shouldCallAgain: !instantPorts, // If the ports are not present now (eg. BLE) then call again
@@ -743,7 +745,7 @@ To add a new serial device, you must add an object to
   };
 
   var closeSerial=function() {
-    if (currentDevice) {
+    if (currentDevice!==undefined) {
       currentDevice.close();
       currentDevice = undefined;
     } else
