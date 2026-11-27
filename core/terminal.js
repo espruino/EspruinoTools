@@ -744,6 +744,37 @@
     }
   }
 
+  /* Show a prompt at the bottom of the terminal, and return a promise. Written text goes into the prompt (not the REPL) and when enter is pressed
+  the promise resolves with the value */
+  function showPrompt(text) {
+    var lastInputLine = Espruino.Core.Terminal.getTerminalLine();
+    if (lastInputLine.length) Espruino.Core.Terminal.outputDataHandler("\n"); // new line
+    if (text) Espruino.Core.Terminal.outputDataHandler(text);
+    return new Promise((resolve,reject) => {
+      var oldInputDataHandler = setInputDataHandler(function(d) {
+        console.log(d);
+        if (d.includes("\x03")) {
+          let deleteChars = Espruino.Core.Terminal.getTerminalLine().length;
+          Espruino.Core.Terminal.outputDataHandler(
+            "\x08".repeat(deleteChars)+
+            " ".repeat(deleteChars)+"\n"+lastInputLine);
+          setInputDataHandler(oldInputDataHandler);
+          return reject("Ctrl-C");
+        }
+        let newLine = d.indexOf("\r");
+        if (newLine >= 0)
+          d = d.substr(newLine); // clip out newline
+        outputDataHandler(d);
+        if (newLine >= 0) { // newline - we're done!
+          let text = Espruino.Core.Terminal.getTerminalLine();
+          Espruino.Core.Terminal.outputDataHandler("\n"+lastInputLine);
+          setInputDataHandler(oldInputDataHandler);
+          return resolve(text);
+        }
+      });
+    });
+  }
+
   Espruino.Core.Terminal = {
       init : init,
 
@@ -762,7 +793,8 @@
       grabSerialPort : grabSerialPort,
       setInputDataHandler : setInputDataHandler,
       outputDataHandler : outputDataHandler,
-      typeCharacters : typeCharacters
+      typeCharacters : typeCharacters,
+      showPrompt : showPrompt // Show a prompt at the bottom of the terminal, and return a promise which resolves whith what was entered
   };
 
 })();
