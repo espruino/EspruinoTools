@@ -238,10 +238,13 @@
   /**
    * Parse and fix issues like `if (false)\n foo` in the root scope
    * @param {string} code
+   * @param {object} options {noEchoOff:don't apply \x10 to lines}
    * @returns {string | undefined}
    */
-  function reformatCodeForREPL(code) {
+  function reformatCodeForREPL(code, options) {
+    options = options||{};
     var APPLY_LINE_NUMBERS = false;
+    var LINE_PREFIX = (options.noEchoOff) ? "" : "\x10"; // 0x10 = echo off for line
     var lineNumberOffset = 0;
     var ENV = Espruino.Core.Env.getData();
     if (ENV && ENV.VERSION_MAJOR && ENV.VERSION_MINOR) {
@@ -278,7 +281,7 @@
       lineNumberOffset = -i;
     }
 
-    var resultCode = "\x10"; // 0x10 = echo off for line
+    var resultCode = LINE_PREFIX;
     /** we're looking for:
      *   `a = \n b`
      *   `for (.....) \n X`
@@ -364,13 +367,13 @@
       }
       /* If we're at root scope and had whitespace/comments between code,
       remove it all and replace it with a single newline and a
-      0x10 (echo off for line) character. However DON'T do this if we had
+      0x10 (echo off for line) character (in LINE_PREFIX). However DON'T do this if we had
       an alt-enter in the line, as it was there to stop us executing
       prematurely */
       if (previousBrackets==0 &&
           previousString.indexOf("\n")>=0 &&
           previousString.indexOf("\x1B\x0A")<0) {
-        previousString = "\n\x10";//FIXME
+        previousString = "\n"+LINE_PREFIX;
         // Apply line numbers to each new line sent, to aid debugger
         if (APPLY_LINE_NUMBERS && tok.lineNumber && (tok.lineNumber+lineNumberOffset)>0) {
           // Esc [ 1234 d
