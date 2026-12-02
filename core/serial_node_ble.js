@@ -152,6 +152,7 @@
       return openCallback();
 
     }).then(() => {
+      btDevice.removeAllListeners('disconnect');
       btDevice.on('disconnect', function() {
         txCharacteristic = undefined;
         rxCharacteristic = undefined;
@@ -178,6 +179,7 @@
       rxCharacteristic = rx;
       console.log("BT> Connected");
 
+      rxCharacteristic.removeAllListeners('valuechanged');
       rxCharacteristic.on('valuechanged', (data) =>
         receiveCallback(new Uint8Array(data).buffer)
       );
