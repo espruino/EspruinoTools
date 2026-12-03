@@ -706,6 +706,11 @@ To add a new serial device, you must add an object to
     var connectionInfo = undefined;
     currentDevice = portToDevice[serialPort];
     currentDevice.open(serialPort, function(cInfo) {  // CONNECT
+      if (!connectCallback) {
+        // already reported (eg. a device's open called back twice, or after a disconnect)
+        console.error("serial: open callback called again (connectionInfo="+cInfo+") - ignoring");
+        return;
+      }
       if (!cInfo) {
 //        Espruino.Core.Notifications.error("Unable to connect");
         console.error("Unable to open device (connectionInfo="+cInfo+")");

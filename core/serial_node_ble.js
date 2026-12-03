@@ -37,10 +37,6 @@
 
   var bluetooth;
 
-  var btDevice;
-  var btUARTService;
-  var txCharacteristic;
-  var rxCharacteristic;
   var txInProgress = false;
   var scanStopTimeout = undefined;
 
@@ -95,21 +91,26 @@
       adapter.stopDiscovery();
     }, SCAN_STOP_TIMEOUT);
 
-    devices = await adapter.devices();
+    var devices = await adapter.devices();
+    var reportedDevices = [];
 
-    reportedDevices = [];
-
-    await devices.reduce((p,address) => p.then(() =>
-      adapter.getDevice(address)).then((d) => {
-        newDevice = { path: address, type: "bluetooth" };
-        return d.helper.prop('UUIDs').then((uuids) => {
-          d.getAlias().catch(() => '').then((n) => {
-            newDevice['description'] = n;
-            if (uuids.includes(NORDIC_SERVICE) || Espruino.Core.Utils.isRecognisedBluetoothDevice(n))
-              reportedDevices.push(newDevice);
-          });
-        });
-      }), Promise.resolve());
+    for (const address of devices) {
+      var d;
+      try {
+        d = await adapter.getDevice(address);
+        // UUIDs may be missing if BlueZ hasn't seen any services yet
+        var uuids = await d.helper.prop('UUIDs').catch(() => []);
+        var name = await d.getAlias().catch(() => '');
+        if (uuids.includes(NORDIC_SERVICE) || Espruino.Core.Utils.isRecognisedBluetoothDevice(name))
+          reportedDevices.push({ path: address, type: "bluetooth", description: name });
+      } catch (e) {
+        // device went away between devices() and getDevice() - ignore it
+        console.log("serial_node_ble: skipping device "+address+": "+e);
+      }
+      // reading props subscribes this (throwaway) Device object to DBus property change
+      // signals - unsubscribe, or every scan leaks a listener per device
+      if (d) d.helper.removeListeners();
+    }
 
     return reportedDevices;
   }
@@ -131,76 +132,145 @@
     })
   };
 
-  var closeSerial = function () {
-    if (btDevice) {
-      btDevice.disconnect();
+  /* The current connection (or connection attempt), or undefined. Each openSerial makes a new
+  object, so events that arrive late from an older connection's node-ble objects can be told
+  apart and ignored.
+
+  node-ble makes new Device/GattCharacteristic objects on every getDevice/getCharacteristic, so
+  listeners have to be removed from the objects of the connection that's ending - removing them
+  from the next connection's (new, empty) objects does nothing, and the old ones then keep
+  delivering every notification (duplicating received data) and disconnect event. */
+  var connection;
+
+  /// Remove our listeners from a connection's node-ble objects and forget it
+  function detach(conn) {
+    if (conn.rx) {
+      conn.rx.removeAllListeners('valuechanged');
+      conn.rx.helper.removeListeners(); // the DBus signal subscription startNotifications made
     }
+    if (conn.device) {
+      conn.device.removeAllListeners('disconnect');
+      conn.device.helper.removeListeners(); // the DBus signal subscription connect() made
+    }
+    if (connection === conn) {
+      connection = undefined;
+      txInProgress = false;
+    }
+  }
+
+  /// The connection has gone (or failed while opening): tell serial.js, once
+  function connectionLost(conn) {
+    if (connection !== conn) return; // already handled, or an older connection
+    detach(conn);
+    if (conn.opened) conn.disconnectCallback();
+    else conn.finishOpen(); // failed while opening
+  }
+
+  var closeSerial = function () {
+    var conn = connection;
+    if (!conn) return;
+    if (!conn.device) return connectionLost(conn);
+    // Device.disconnect() unsubscribes from DBus signals as soon as the call returns, so
+    // the 'disconnect' event often never arrives: report the disconnect ourselves
+    conn.device.disconnect().catch((e) => {
+      console.error("BT> ERROR disconnecting: " + e);
+    }).then(() => connectionLost(conn));
   };
 
   var openSerial = function (serialPort, openCallback, receiveCallback, disconnectCallback) {
+    if (connection) {
+      console.error("BT> open called while already connected/connecting - forgetting old connection");
+      detach(connection);
+    }
+    var conn = connection = { opened: false, disconnectCallback: disconnectCallback };
+    var callbackCalled = false;
+    conn.finishOpen = function (ok) { // call openCallback exactly once
+      if (callbackCalled) return;
+      callbackCalled = true;
+      if (ok) {
+        conn.opened = true;
+        openCallback(true);
+      } else openCallback();
+    };
+    // stop if closeSerial/openSerial was called while we were opening this connection
+    var checkCurrent = function () {
+      if (connection !== conn) throw new Error("connection closed while opening");
+    };
     txInProgress = false;
 
     console.log("BT> Connecting");
 
     adapter.getDevice(serialPort).then((d) => {
-      btDevice = d;
-      return btDevice.connect();
-
-    }).catch(() => {
-      console.error("BT> ERROR Connecting");
-      btDevice = undefined;
-      return openCallback();
-
-    }).then(() => {
-      btDevice.removeAllListeners('disconnect');
-      btDevice.on('disconnect', function() {
-        txCharacteristic = undefined;
-        rxCharacteristic = undefined;
-        btUARTService = undefined;
-        btDevice = undefined;
-        txInProgress = false;
-        disconnectCallback();
+      checkCurrent();
+      conn.device = d;
+      d.on('disconnect', function () {
+        console.log("BT> Disconnected");
+        connectionLost(conn);
+      });
+      return d.connect().catch((e) => {
+        console.error("BT> ERROR Connecting");
+        conn.notConnected = true;
+        throw e; // skip the rest of the chain
       });
 
-      return btDevice.gatt();
+    }).then(() => {
+      checkCurrent();
+      return conn.device.gatt();
 
-    }).then((g) =>
-      g.getPrimaryService(NORDIC_SERVICE)
+    }).then((g) => {
+      checkCurrent();
+      return g.getPrimaryService(NORDIC_SERVICE);
 
-    ).then((sv) => {
-      btUARTService = sv;
-      return btUARTService.getCharacteristic(NORDIC_TX);
+    }).then((sv) => {
+      checkCurrent();
+      conn.service = sv;
+      return sv.getCharacteristic(NORDIC_TX);
 
     }).then((tx) => {
-      txCharacteristic = tx;
-      return btUARTService.getCharacteristic(NORDIC_RX);
+      checkCurrent();
+      conn.tx = tx;
+      return conn.service.getCharacteristic(NORDIC_RX);
 
     }).then((rx) => {
-      rxCharacteristic = rx;
+      checkCurrent();
+      conn.rx = rx;
+      rx.on('valuechanged', (data) => {
+        if (connection === conn) receiveCallback(new Uint8Array(data).buffer);
+      });
+      return rx.isNotifying();
+
+    }).then((n) => {
+      checkCurrent();
+      if (n)
+        console.error("Another process is connected to this device, problems may occur.");
+      return conn.rx.startNotifications();
+
+    }).then(() => {
+      checkCurrent();
+    }).then(() => {
       console.log("BT> Connected");
-
-      rxCharacteristic.removeAllListeners('valuechanged');
-      rxCharacteristic.on('valuechanged', (data) =>
-        receiveCallback(new Uint8Array(data).buffer)
-      );
-
-      return rxCharacteristic.isNotifying().then((n) => {
-        if (n)
-          console.error("Another process is connected to this device, problems may occur.");
-      }).then(() => rxCharacteristic.startNotifications()).then(() =>
-        openCallback(true)
-      );
-    }).catch((e) => {
-      console.error("BT> ERROR getting services/characteristics");
-      console.error(e,e.stack);
-      closeSerial();
-      return openCallback();
+      // not inside the chain's error handler, so if openCallback throws it can't be
+      // called a second time
+      conn.finishOpen(true);
+    }, (e) => {
+      if (connection !== conn) return; // closed while opening - closeSerial/openSerial dealt with it
+      console.error("BT> ERROR connecting/getting services/characteristics: " + e);
+      var d = conn.device;
+      detach(conn);
+      if (d && !conn.notConnected)
+        d.disconnect().catch((e) => console.error("BT> ERROR disconnecting: " + e));
+      conn.finishOpen();
     });
   };
 
   /** Throttled serial write */
   var writeSerial = function (data, callback) {
-    if (txCharacteristic === undefined) return;
+    var conn = connection;
+    if (!conn || !conn.opened) {
+      // serial.js has cleared its queue already, but don't leave the caller waiting forever
+      console.error("BT> write while not connected");
+      return callback();
+    }
 
     if (data.length>NORDIC_TX_MAX_LENGTH) {
       console.error("BT> TX length >"+NORDIC_TX_MAX_LENGTH);
@@ -213,12 +283,14 @@
 
     console.log("BT> send "+JSON.stringify(data));
     txInProgress = true;
-    txCharacteristic.writeValue(Espruino.Core.Utils.stringToBuffer(data), {type:'command'}).then(() => {
+    conn.tx.writeValue(Espruino.Core.Utils.stringToBuffer(data), {type:'command'}).then(() => {
+      if (connection !== conn) return; // closed meanwhile
       txInProgress = false;
-      return callback();
-    }).catch((e) => {
+      // outside .catch, so an exception from callback isn't treated as a send error
+      callback();
+    }, (e) => {
       console.error("BT> SEND ERROR " + e);
-        closeSerial();
+      if (connection === conn) closeSerial();
     });
   };
 
