@@ -750,9 +750,9 @@
     var lastInputLine = Espruino.Core.Terminal.getTerminalLine();
     if (lastInputLine.length) Espruino.Core.Terminal.outputDataHandler("\n"); // new line
     if (text) Espruino.Core.Terminal.outputDataHandler(text);
+    focus();
     return new Promise((resolve,reject) => {
       var oldInputDataHandler = setInputDataHandler(function(d) {
-        console.log(d);
         if (d.includes("\x03")) {
           let deleteChars = Espruino.Core.Terminal.getTerminalLine().length;
           Espruino.Core.Terminal.outputDataHandler(
@@ -761,6 +761,7 @@
           setInputDataHandler(oldInputDataHandler);
           return reject("Ctrl-C");
         }
+        d = d.replaceAll("\x08","\x08 \x08");
         let newLine = d.indexOf("\r");
         if (newLine >= 0)
           d = d.substr(newLine); // clip out newline
