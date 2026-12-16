@@ -751,13 +751,14 @@
   /* Show a prompt at the bottom of the terminal, and return a promise. Written text goes into the prompt (not the REPL) and when enter is pressed
   the promise resolves with the value */
   function showPrompt(text) {
-    var lastInputLine = Espruino.Core.Terminal.getTerminalLine();
+    let lastInputLine = Espruino.Core.Terminal.getTerminalLine();
     if (lastInputLine.length) handleReceivedCharacter(10/*"\n"*/); // new line (handle it *now*)
     if (text) termExtraText[termCursorY] = text;
     outputDataHandler(); // force a terminal update
     focus();
     return new Promise((resolve,reject) => {
-      var oldInputDataHandler = setInputDataHandler(function(d) {
+      let resolved = false;
+      let oldInputDataHandler = setInputDataHandler(function(d) {
         if (d.includes("\x03")) {
           let deleteChars = Espruino.Core.Terminal.getTerminalLine().length;
           Espruino.Core.Terminal.outputDataHandler(
@@ -774,12 +775,13 @@
         if (newLine >= 0) { // newline - we're done!
           let text = Espruino.Core.Terminal.getTerminalLine();
           Espruino.Core.Terminal.outputDataHandler("\n"+lastInputLine);
+          resolved = true;
           setInputDataHandler(oldInputDataHandler);
-          return resolve(text);
+          resolve(text);
         }
       }, function() {
         // This handler has been removed (maybe we connected to a device and input was switched?)
-        reject("Cancelled");
+        if (!resolved) reject("Cancelled");
       });
     });
   }
