@@ -20,6 +20,10 @@ function getHelp() {
    "                               If no file to upload is specified but you use -e,",
    "                               Espruino will not be reset",
    "  --sleep 10               : Sleep for the given number of seconds after uploading code",
+   "  --exit-on code text      : Exit with the given exit code as soon as a line from",
+   "                               Espruino contains 'text'. Can be used more than once,",
+   "                               eg. --exit-on 0 \"TEST_DONE\" --exit-on 1 \"TEST_FAIL\"",
+   "                               (use with --sleep as a timeout)",
    "  -n                       : Do not connect to Espruino to upload code",
    "  --board BRDNAME/BRD.json : Rather than checking on connect, use the given board name or file",
    "  --ide [8080]             : Serve up the Espruino Web IDE on the given port. If not specified, 8080 is the default.",
@@ -170,6 +174,14 @@ for (var i=2;i<process.argv.length;i++) {
        args.ideServer = parseInt(next);
        i++;
      }
+   } else if (arg=="--exit-on") {
+     var exitCode = parseInt(next);
+     var exitText = process.argv[i+2];
+     if (!/^\d+$/.test(next||"") || exitCode>255) throw new Error("Expecting an exit code (0..255) as first argument to --exit-on");
+     if (exitText===undefined || exitText==="") throw new Error("Expecting a text as second argument to --exit-on");
+     if (!args.exitOn) args.exitOn = [];
+     args.exitOn.push({ code : exitCode, text : exitText });
+     i+=2;
    } else if (arg=="--sleep") {
      i++; args.sleepAfterUpload = parseFloat(next);
      if (!isNextValidNumber(next)) throw new Error("Expecting a number argument to --sleep");
@@ -553,7 +565,15 @@ function connect(devicePath, exitCallback) {
    currentLine += data;
    while (currentLine.indexOf("\n")>=0) {
      var i = currentLine.indexOf("\n");
-     log(args.espruinoPrefix + currentLine.substr(0,i)+args.espruinoPostfix);
+     var line = currentLine.substr(0,i);
+     log(args.espruinoPrefix + line + args.espruinoPostfix);
+     if (args.exitOn) {
+       var exitMatch = args.exitOn.find(e => line.includes(e.text));
+       if (exitMatch) {
+         if (!args.quiet) log("Found "+JSON.stringify(exitMatch.text)+", exiting with code "+exitMatch.code);
+         process.exit(exitMatch.code);
+       }
+     }
      currentLine = currentLine.substr(i+1);
    }
    // if we're waiting to exit, make sure we wait until nothing has been printed

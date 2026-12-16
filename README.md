@@ -31,6 +31,10 @@ USAGE: espruino ...options... [file_to_upload.js]
                                If no file to upload is specified but you use -e,
                                Espruino will not be reset
   --sleep 10               : Sleep for the given number of seconds after uploading code
+  --exit-on code text      : Exit with the given exit code as soon as a line from
+                               Espruino contains 'text'. Can be used more than once,
+                               eg. --exit-on 0 "TEST_DONE" --exit-on 1 "TEST_FAIL"
+                               (use with --sleep as a timeout)
   -n                       : Do not connect to Espruino to upload code
   --board BRDNAME/BRD.json : Rather than checking on connect, use the given board name or file
   --ide [8080]             : Serve up the Espruino Web IDE on the given port. If not specified, 8080 is the default.
@@ -106,6 +110,12 @@ bin/espruino-cli.js -p c6:a8:1a:1f:87:16 --download setting.json
 
 # Execute a single command on the default serial device
 espruino -e "digitalWrite(LED1,1);"
+
+# Run a test and exit as soon as it prints a result marker, eg. test.js ends with:
+#   console.log(ok ? "<<TEST_DONE>>" : "<<TEST_FAIL>>");
+# Exits with code 0 on "<<TEST_DONE>>", 1 on "<<TEST_FAIL>>",
+# or after 120 seconds if neither is printed
+espruino -p /dev/ttyACM0 --exit-on 0 "<<TEST_DONE>>" --exit-on 1 "<<TEST_FAIL>>" --sleep 120 test.js
 ```
 
 Bluetooth
