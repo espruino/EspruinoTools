@@ -1121,6 +1121,43 @@ while (d!==undefined) {console.log(btoa(d));d=f.read(${CHUNKSIZE});}
   }
 
   /**
+   * Word-wrap text so no line is longer than `width` chars. Existing newlines are kept,
+   * lines that already fit are left untouched (so code indentation is preserved), wrapped
+   * lines keep the original line's indentation, and words longer than `width` are split.
+   * @param {string} text
+   * @param {number} width
+   * @returns {string}
+   */
+  function wordWrap(text, width) {
+    return text.split("\n").map(line => {
+      if (line.length <= width) return line; // untouched - keeps code indentation/spacing
+      let indent = line.match(/^\s*/)[0];
+      if (indent.length >= width/2) indent = ""; // don't let indentation eat the line
+      let lines = [], current = "";
+      // tokens alternate between words and the whitespace between them
+      line.substr(line.match(/^\s*/)[0].length).split(/(\s+)/).forEach((tok, i) => {
+        if (i&1) { // whitespace - keep it unless it's at a line break
+          if (current.length) current += tok;
+          return;
+        }
+        let prefix = lines.length ? indent : line.match(/^\s*/)[0];
+        while (prefix.length + tok.length > width) { // split very long words
+          if (current.trim().length) { lines.push(current.trimEnd()); current = ""; }
+          let n = width - prefix.length;
+          lines.push(prefix + tok.substr(0, n));
+          tok = tok.substr(n);
+          prefix = indent;
+        }
+        if (!current.trim().length) current = prefix + tok;
+        else if (current.length + tok.length <= width) current += tok;
+        else { lines.push(current.trimEnd()); current = indent + tok; }
+      });
+      if (current.trim().length) lines.push(current.trimEnd());
+      return lines.join("\n");
+    }).join("\n");
+  }
+
+  /**
    * btoa (base64 encoder) that works on utf8
    * @param {string} input
    * @returns {string}
@@ -1239,6 +1276,7 @@ while (d!==undefined) {console.log(btoa(d));d=f.read(${CHUNKSIZE});}
       toJSONishString : toJSONishString,
       asUTF8Bytes : asUTF8Bytes,
       isASCII : isASCII,
+      wordWrap : wordWrap,
       btoa : btoa,
       atob : atob
   };
