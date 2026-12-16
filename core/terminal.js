@@ -23,6 +23,7 @@
 
 
   var onInputData = function(d){}; // the handler for character data from user
+  var onInputDataChanged = undefined; // Called when the handler is changed
 
   /* we don't update the terminal as soon as new data arrives as that might block
   it, so instead we wait a while using displayTimeout */
@@ -604,8 +605,11 @@
 // ----------------------------------------------------------------------------------------------------------
 // ----------------------------------------------------------------------------------------------------------
 
-  /// Set the callback(String) that gets called when the user presses a key. Returns the old one
-  function setInputDataHandler( callback ) {
+  /* Set the callback(String) that gets called when the user presses a key. Returns the old one.
+  If callbackOnRemoval is specified, it is called the next time setInputDataHandler is invoked */
+  function setInputDataHandler(callback,  callbackOnChange) {
+    if (onInputDataChanged) onInputDataChanged();
+    onInputDataChanged = callbackOnChange;
     var old = onInputData;
     onInputData = callback;
     return old;
@@ -748,8 +752,9 @@
   the promise resolves with the value */
   function showPrompt(text) {
     var lastInputLine = Espruino.Core.Terminal.getTerminalLine();
-    if (lastInputLine.length) Espruino.Core.Terminal.outputDataHandler("\n"); // new line
-    if (text) Espruino.Core.Terminal.outputDataHandler(text);
+    if (lastInputLine.length) handleReceivedCharacter(10/*"\n"*/); // new line (handle it *now*)
+    if (text) termExtraText[termCursorY] = text;
+    outputDataHandler(); // force a terminal update
     focus();
     return new Promise((resolve,reject) => {
       var oldInputDataHandler = setInputDataHandler(function(d) {
@@ -772,6 +777,9 @@
           setInputDataHandler(oldInputDataHandler);
           return resolve(text);
         }
+      }, function() {
+        // This handler has been removed (maybe we connected to a device and input was switched?)
+        reject("Cancelled");
       });
     });
   }
